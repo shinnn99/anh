@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Trắc Nghiệm Tự Động Từ File Word</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    <!-- Babel để biên dịch JSX -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+    <!-- JSZip để đọc file docx -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    
+    <style>
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fadeIn {
+            animation: fadeIn 0.3s ease-out forwards;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-slate-800 font-sans antialiased selection:bg-blue-100 selection:text-blue-700">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // --- ICON COMPONENTS (Thay thế Lucide-react để chạy trực tiếp trên trình duyệt) ---
+        const IconWrapper = ({ children, size = 24, className = "" }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+                {children}
+            </svg>
+        );
+
+        const UploadIcon = (props) => (
+            <IconWrapper {...props}>
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>
+            </IconWrapper>
+        );
+
+        const FileTextIcon = (props) => (
+            <IconWrapper {...props}>
+                <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/>
+            </IconWrapper>
+        );
+
+        const CheckCircleIcon = (props) => (
+            <IconWrapper {...props}>
+                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>
+            </IconWrapper>
+        );
+
+        const XCircleIcon = (props) => (
+            <IconWrapper {...props}>
+                <circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>
+            </IconWrapper>
+        );
+
+        const AlertCircleIcon = (props) => (
+            <IconWrapper {...props}>
+                <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+            </IconWrapper>
+        );
+
+        const RotateCcwIcon = (props) => (
+            <IconWrapper {...props}>
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 12"/><path d="M3 5v7h7"/>
+            </IconWrapper>
+        );
+
+        const ChevronRightIcon = (props) => (
+            <IconWrapper {...props}>
+                <polyline points="9 18 15 12 9 6"/>
+            </IconWrapper>
+        );
+
+        const CheckIcon = (props) => (
+            <IconWrapper {...props}>
+                <polyline points="20 6 9 17 4 12"/>
+            </IconWrapper>
+        );
+
+        // --- MAIN APP COMPONENT ---
+        function DocxQuizApp() {
+            const [questions, setQuestions] = useState([]);
+            const [currentStep, setCurrentStep] = useState('upload'); // upload, quiz, result
+            const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+            const [userAnswers, setUserAnswers] = useState({});
+            const [score, setScore] = useState(0);
+            const [loading, setLoading] = useState(false);
+            const [error, setError] = useState('');
+            const [isLibLoaded, setIsLibLoaded] = useState(false);
+
+            useEffect(() => {
+                // Kiểm tra xem JSZip đã load chưa
+                if (window.JSZip) {
+                    setIsLibLoaded(true);
+                } else {
+                    const checkInterval = setInterval(() => {
+                        if (window.JSZip) {
+                            setIsLibLoaded(true);
+                            clearInterval(checkInterval);
+                        }
+                    }, 500);
+                    return () => clearInterval(checkInterval);
+                }
+            }, []);
+
+            const handleFileUpload = async (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+
+                if (!isLibLoaded) {
+                    setError("Đang tải thư viện xử lý file, vui lòng thử lại sau vài giây.");
+                    return;
+                }
+
+                setLoading(true);
+                setError('');
+
+                try {
+                    const zip = new window.JSZip();
+                    await zip.loadAsync(file);
+                    
+                    const docXml = await zip.file("word/document.xml").async("text");
+                    const parser = new DOMParser();
+                    const xmlDoc = parser.parseFromString(docXml, "text/xml");
+                    
+                    const parsedQuestions = parseDocxXML(xmlDoc);
+                    
+                    if (parsedQuestions.length === 0) {
+                        setError("Không tìm thấy câu hỏi nào. Vui lòng kiểm tra file: Câu hỏi phải bắt đầu bằng số (VD: '1.') hoặc từ 'Câu'.");
+                        setLoading(false);
+                        return;
+                    }
+
+                    // Lọc câu hỏi rỗng
+                    const validQuestions = parsedQuestions.filter(q => q.options.length > 0 && q.text.trim().length > 0);
+                    
+                    if (validQuestions.length === 0) {
+                         setError("File có nội dung nhưng không nhận diện được cấu trúc trắc nghiệm hợp lệ.");
+                         setLoading(false);
+                         return;
+                    }
+
+                    setQuestions(validQuestions);
+                    setCurrentStep('quiz');
+                } catch (err) {
+                    console.error(err);
+                    setError("Lỗi khi đọc file. Hãy chắc chắn đây là file .docx (không phải .doc).");
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            const checkIsColored = (paragraphNode) => {
+                const runs = paragraphNode.getElementsByTagName("w:r");
+                for (let j = 0; j < runs.length; j++) {
+                    const rPr = runs[j].getElementsByTagName("w:rPr")[0];
+                    if (rPr) {
+                        // Check color
+                        const color = rPr.getElementsByTagName("w:color")[0];
+                        if (color) {
+                            const val = color.getAttribute("w:val");
+                            if (val && val !== 'auto' && val !== '000000') return true;
+                        }
+                        // Check highlight
+                        const highlight = rPr.getElementsByTagName("w:highlight")[0];
+                        if (highlight) return true;
+                        // Check shading
+                        const shd = rPr.getElementsByTagName("w:shd")[0];
+                        if (shd) {
+                            const fill = shd.getAttribute("w:fill");
+                            if (fill && fill !== 'auto' && fill !== 'FFFFFF') return true;
+                        }
+                    }
+                }
+                return false;
+            };
+
+            const parseDocxXML = (xmlDoc) => {
+                const paragraphs = xmlDoc.getElementsByTagName("w:p");
+                const result = [];
+                let currentQuestion = null;
+
+                // CẬP NHẬT REGEX: Bắt đầu bằng số + dấu chấm/ngoặc HOẶC bất kỳ chữ "Câu" nào ở đầu dòng
+                const questionRegex = /^(\d+[\.\)\:]|Câu)/i;
+
+                for (let i = 0; i < paragraphs.length; i++) {
+                    const p = paragraphs[i];
+                    const text = p.textContent.trim();
+                    
+                    if (!text) continue;
+
+                    const isColored = checkIsColored(p);
+
+                    // Nếu dòng này match regex câu hỏi VÀ không bị tô màu (vì tô màu là đáp án)
+                    if (questionRegex.test(text) && !isColored) {
+                        if (currentQuestion) {
+                            result.push(currentQuestion);
+                        }
+                        currentQuestion = {
+                            id: result.length + 1,
+                            text: text,
+                            options: [],
+                            correctAnswerIndex: null
+                        };
+                    } else if (currentQuestion) {
+                        // Nếu không phải câu hỏi thì là đáp án
+                        currentQuestion.options.push(text);
+                        if (isColored) {
+                            currentQuestion.correctAnswerIndex = currentQuestion.options.length - 1;
+                        }
+                    }
+                }
+                if (currentQuestion) result.push(currentQuestion);
+                return result;
+            };
+
+            const handleAnswerSelect = (optionIndex) => {
+                if (userAnswers[currentQuestionIndex] !== undefined) return;
+
+                const isCorrect = optionIndex === questions[currentQuestionIndex].correctAnswerIndex;
+                setUserAnswers({
+                    ...userAnswers,
+                    [currentQuestionIndex]: optionIndex
+                });
+
+                if (isCorrect) {
+                    setScore(score + 1);
+                }
+            };
+
+            const nextQuestion = () => {
+                if (currentQuestionIndex < questions.length - 1) {
+                    setCurrentQuestionIndex(currentQuestionIndex + 1);
+                } else {
+                    setCurrentStep('result');
+                }
+            };
+
+            const restartQuiz = () => {
+                setCurrentQuestionIndex(0);
+                setUserAnswers({});
+                setScore(0);
+                setCurrentStep('quiz');
+            };
+
+            const resetAll = () => {
+                setQuestions([]);
+                setCurrentStep('upload');
+                setScore(0);
+                setUserAnswers({});
+                setCurrentQuestionIndex(0);
+                setError('');
+            };
+
+            // --- RENDER ---
+
+            if (currentStep === 'upload') {
+                return (
+                    <div className="min-h-screen flex flex-col items-center justify-center p-4">
+                        <div className="bg-white p-8 rounded-2xl shadow-xl max-w-md w-full text-center border border-gray-100">
+                            <div className="w-16 h-16 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-5 shadow-sm">
+                                <FileTextIcon size={32} />
+                            </div>
+                            <h1 className="text-2xl font-bold text-gray-800 mb-2">Tạo Bài Trắc Nghiệm</h1>
+                            <p className="text-gray-500 mb-8 text-sm leading-relaxed">
+                                Tải lên file <b>.docx</b> (Word).<br/>
+                                Hệ thống tự động nhận diện đáp án được <span className="text-red-500 font-medium">Tô Màu</span> hoặc <span className="bg-yellow-200 px-1 rounded text-yellow-800 font-medium">Highlight</span>.
+                            </p>
+                            
+                            <label className={`group flex flex-col items-center justify-center w-full h-36 border-2 border-dashed rounded-xl transition-all duration-300 ${isLibLoaded ? 'cursor-pointer border-blue-300 bg-blue-50/50 hover:bg-blue-50 hover:border-blue-400' : 'cursor-not-allowed border-gray-200 bg-gray-50'}`}>
+                                <div className="flex flex-col items-center justify-center pt-5 pb-6 transform group-hover:-translate-y-1 transition-transform">
+                                    <UploadIcon className={`w-10 h-10 mb-3 ${isLibLoaded ? 'text-blue-500' : 'text-gray-300'}`} />
+                                    <p className="text-sm text-gray-600 font-medium">{isLibLoaded ? "Nhấn để chọn file" : "Đang khởi tạo..."}</p>
+                                    <p className="text-xs text-gray-400 mt-1">Hỗ trợ .docx</p>
+                                </div>
+                                <input type="file" className="hidden" accept=".docx" onChange={handleFileUpload} disabled={!isLibLoaded} />
+                            </label>
+
+                            {loading && (
+                                <div className="mt-6 flex items-center justify-center space-x-2 text-blue-600">
+                                    <div className="w-2 h-2 bg-blue-600 rounded-full animate-bounce" style={{animationDelay: '0s'}}></div>
+                                    <div className="w-2 h-2 bg-blue-600 rounded-full animate-bounce" style={{animationDelay: '0.1s'}}></div>
+                                    <div className="w-2 h-2 bg-blue-600 rounded-full animate-bounce" style={{animationDelay: '0.2s'}}></div>
+                                    <span className="text-sm font-medium ml-2">Đang phân tích...</span>
+                                </div>
+                            )}
+                            
+                            {error && (
+                                <div className="mt-6 p-4 bg-red-50 text-red-600 rounded-xl flex items-start text-sm text-left animate-fadeIn border border-red-100">
+                                    <AlertCircleIcon size={18} className="mr-2 mt-0.5 flex-shrink-0" />
+                                    <span>{error}</span>
+                                </div>
+                            )}
+                        </div>
+                        <div className="mt-8 text-gray-400 text-xs">
+                             Không cần internet để xử lý file. Mọi thứ chạy trên trình duyệt của bạn.
+                        </div>
+                    </div>
+                );
+            }
+
+            if (currentStep === 'result') {
+                const percentage = Math.round((score / questions.length) * 100);
+                let message = "Cần cố gắng hơn!";
+                let colorClass = "text-red-500 bg-red-50";
+                
+                if (percentage >= 80) {
+                    message = "Xuất sắc!";
+                    colorClass = "text-green-600 bg-green-50";
+                } else if (percentage >= 50) {
+                    message = "Làm tốt lắm!";
+                    colorClass = "text-blue-600 bg-blue-50";
+                }
+
+                return (
+                    <div className="min-h-screen flex items-center justify-center p-4">
+                        <div className="bg-white p-8 rounded-2xl shadow-xl max-w-md w-full text-center border border-gray-100 animate-fadeIn">
+                            <div className={`w-24 h-24 rounded-full flex items-center justify-center mx-auto mb-6 ${colorClass}`}>
+                                {percentage >= 80 ? <CheckCircleIcon size={48} /> : (percentage >= 50 ? <CheckIcon size={48} /> : <AlertCircleIcon size={48} />)}
+                            </div>
+                            
+                            <h2 className="text-3xl font-bold text-gray-800 mb-2">{message}</h2>
+                            <p className="text-gray-500 mb-8">Bạn đã hoàn thành bài thi.</p>
+                            
+                            <div className="grid grid-cols-2 gap-4 mb-8">
+                                <div className="p-4 bg-gray-50 rounded-xl">
+                                    <div className="text-3xl font-bold text-gray-800">{score}/{questions.length}</div>
+                                    <div className="text-xs text-gray-500 uppercase tracking-wide mt-1">Câu đúng</div>
+                                </div>
+                                <div className="p-4 bg-gray-50 rounded-xl">
+                                    <div className="text-3xl font-bold text-gray-800">{percentage}%</div>
+                                    <div className="text-xs text-gray-500 uppercase tracking-wide mt-1">Tỷ lệ</div>
+                                </div>
+                            </div>
+
+                            <div className="flex gap-3 justify-center">
+                                <button 
+                                    onClick={restartQuiz}
+                                    className="flex-1 flex items-center justify-center px-6 py-3 bg-white border border-gray-300 text-gray-700 rounded-xl hover:bg-gray-50 hover:border-gray-400 transition-all font-medium"
+                                >
+                                    <RotateCcwIcon size={18} className="mr-2" /> Làm lại
+                                </button>
+                                <button 
+                                    onClick={resetAll}
+                                    className="flex-1 flex items-center justify-center px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 shadow-lg shadow-blue-200 transition-all font-medium"
+                                >
+                                    <UploadIcon size={18} className="mr-2" /> File mới
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            const question = questions[currentQuestionIndex];
+            const hasAnswered = userAnswers[currentQuestionIndex] !== undefined;
+
+            return (
+                <div className="min-h-screen bg-gray-100 flex flex-col items-center p-4 font-sans">
+                    {/* Header Bar */}
+                    <div className="w-full max-w-3xl bg-white rounded-2xl shadow-sm p-4 mb-6 flex justify-between items-center sticky top-4 z-20 border border-gray-100/50 backdrop-blur-md bg-white/90">
+                        <div className="flex items-center space-x-4">
+                            <div className="bg-blue-50 text-blue-700 px-4 py-1.5 rounded-full text-sm font-bold shadow-sm border border-blue-100">
+                                Câu {currentQuestionIndex + 1} <span className="text-blue-300 font-normal mx-1">/</span> {questions.length}
+                            </div>
+                            <div className="hidden sm:block text-sm font-medium text-gray-500">
+                                Điểm: <span className="text-gray-900 font-bold">{score}</span>
+                            </div>
+                        </div>
+                        
+                        {/* Progress Bar */}
+                        <div className="absolute left-1/2 transform -translate-x-1/2 w-1/3 hidden md:block h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                            <div 
+                                className="h-full bg-blue-500 rounded-full transition-all duration-500 ease-out"
+                                style={{ width: `${((currentQuestionIndex + 1) / questions.length) * 100}%` }}
+                            />
+                        </div>
+
+                        <button onClick={resetAll} className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors" title="Thoát bài thi">
+                            <XCircleIcon size={20} />
+                        </button>
+                    </div>
+
+                    {/* Question Card */}
+                    <div className="w-full max-w-3xl bg-white rounded-2xl shadow-xl overflow-hidden flex-grow flex flex-col animate-fadeIn border border-gray-100">
+                        <div className="p-8 border-b border-gray-100 bg-gradient-to-b from-white to-gray-50/50">
+                            <h2 className="text-xl md:text-2xl font-medium text-gray-800 leading-relaxed">
+                                {question.text}
+                            </h2>
+                        </div>
+
+                        <div className="p-8 space-y-4 flex-grow bg-white">
+                            {question.options.map((option, index) => {
+                                let optionClass = "group w-full p-5 text-left rounded-xl border-2 transition-all duration-200 flex items-start relative overflow-hidden ";
+                                let icon = null;
+
+                                if (hasAnswered) {
+                                    if (index === question.correctAnswerIndex) {
+                                        // Đáp án đúng
+                                        optionClass += "border-green-500 bg-green-50/50 text-green-900 shadow-sm";
+                                        icon = <div className="bg-green-100 p-1 rounded-full"><CheckIcon className="text-green-600" size={18} /></div>;
+                                    } else if (index === userAnswers[currentQuestionIndex]) {
+                                        // Chọn sai
+                                        optionClass += "border-red-500 bg-red-50/50 text-red-900 shadow-sm";
+                                        icon = <div className="bg-red-100 p-1 rounded-full"><XCircleIcon className="text-red-600" size={18} /></div>;
+                                    } else {
+                                        // Các đáp án khác
+                                        optionClass += "border-gray-100 text-gray-400 opacity-50";
+                                    }
+                                } else {
+                                    // Chưa trả lời
+                                    optionClass += "border-gray-100 hover:border-blue-400 hover:bg-blue-50/30 text-gray-700 hover:shadow-md hover:-translate-y-0.5 active:scale-[0.99]";
+                                }
+
+                                return (
+                                    <button
+                                        key={index}
+                                        onClick={() => handleAnswerSelect(index)}
+                                        disabled={hasAnswered}
+                                        className={optionClass}
+                                    >
+                                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-bold mr-4 flex-shrink-0 transition-colors ${
+                                            hasAnswered 
+                                                ? (index === question.correctAnswerIndex ? 'bg-green-200 text-green-700' : (index === userAnswers[currentQuestionIndex] ? 'bg-red-200 text-red-700' : 'bg-gray-100 text-gray-400'))
+                                                : 'bg-gray-100 text-gray-500 group-hover:bg-blue-100 group-hover:text-blue-600'
+                                        }`}>
+                                            {String.fromCharCode(65 + index)}
+                                        </div>
+                                        <span className="flex-grow text-lg pt-0.5">{option}</span>
+                                        <div className="ml-3 flex-shrink-0 self-center">
+                                            {icon}
+                                        </div>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        
+                        {/* Footer Feedback */}
+                        <div className="p-6 bg-gray-50/80 border-t border-gray-100 min-h-[90px] flex items-center">
+                            {hasAnswered ? (
+                                <div className="w-full flex justify-between items-center animate-fadeIn">
+                                    <div className="flex-1 mr-6">
+                                        {userAnswers[currentQuestionIndex] === question.correctAnswerIndex ? (
+                                            <div className="flex items-center">
+                                                <div className="w-10 h-10 bg-green-100 text-green-600 rounded-full flex items-center justify-center mr-3 shadow-sm border border-green-200">
+                                                    <CheckIcon size={24}/> 
+                                                </div>
+                                                <div>
+                                                    <div className="text-green-700 font-bold text-lg">Chính xác!</div>
+                                                    <div className="text-green-600 text-sm">Giỏi quá, tiếp tục nào.</div>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="flex items-center">
+                                                <div className="w-10 h-10 bg-red-100 text-red-600 rounded-full flex items-center justify-center mr-3 shadow-sm border border-red-200">
+                                                    <XCircleIcon size={24}/>
+                                                </div>
+                                                <div>
+                                                    <div className="text-red-700 font-bold text-lg">Sai rồi!</div>
+                                                    <div className="text-red-600 text-sm">
+                                                        Đáp án đúng là: <span className="font-bold border-b border-red-300">{String.fromCharCode(65 + question.correctAnswerIndex)}</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+                                        {question.correctAnswerIndex === null && (
+                                            <div className="text-yellow-600 text-sm italic mt-2 bg-yellow-50 p-2 rounded border border-yellow-200 inline-block">
+                                                * Hệ thống không tìm thấy màu đánh dấu ở câu này.
+                                            </div>
+                                        )}
+                                    </div>
+                                    <button 
+                                        onClick={nextQuestion}
+                                        className="px-8 py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 hover:shadow-lg hover:shadow-blue-200 transition-all transform hover:-translate-y-1 active:translate-y-0 flex items-center"
+                                    >
+                                        {currentQuestionIndex === questions.length - 1 ? "Xem kết quả" : "Tiếp theo"} 
+                                        <ChevronRightIcon size={20} className="ml-2" />
+                                    </button>
+                                </div>
+                            ) : (
+                                <div className="w-full text-center text-gray-400 italic text-sm">
+                                    Chọn một phương án để kiểm tra kết quả
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<DocxQuizApp />);
+    </script>
+</body>
+</html>
